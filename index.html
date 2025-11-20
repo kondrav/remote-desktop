@@ -6,101 +6,520 @@
     <title>Remote Desktop</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             background: #18222d;
             color: white;
-            margin: 0;
-            padding: 20px;
-            text-align: center;
+            height: 100vh;
+            overflow: hidden;
+            padding: 10px;
         }
+        
         .container {
-            max-width: 400px;
-            margin: 50px auto;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            gap: 10px;
         }
+        
+        /* Статус бар */
+        .status-bar {
+            background: #2b5278;
+            padding: 12px 16px;
+            border-radius: 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .status {
+            font-size: 14px;
+            font-weight: 500;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .status::before {
+            content: '';
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+        }
+        
+        .status.connected::before { background: #4ade80; }
+        .status.disconnected::before { background: #f87171; }
+        .status.connecting::before { 
+            background: #fbbf24; 
+            animation: pulse 1.5s infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        
+        /* Экран */
+        .screen-container {
+            flex: 1;
+            background: #1e293b;
+            border-radius: 12px;
+            overflow: hidden;
+            position: relative;
+            min-height: 0;
+        }
+        
+        #remoteScreen {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            background: #0f172a;
+        }
+        
+        .screen-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+        
+        /* Панель управления */
+        .control-panel {
+            background: #2b5278;
+            padding: 16px;
+            border-radius: 12px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+        
         .btn {
             background: #3b82f6;
             color: white;
             border: none;
-            padding: 15px 30px;
+            padding: 14px;
             border-radius: 10px;
-            font-size: 16px;
-            margin: 10px;
+            font-size: 15px;
+            font-weight: 500;
             cursor: pointer;
-            width: 200px;
+            transition: all 0.2s;
+            font-family: inherit;
         }
-        .status {
-            padding: 10px;
-            margin: 20px 0;
-            border-radius: 5px;
+        
+        .btn:active { transform: scale(0.95); }
+        .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+        .btn-success { background: #10b981; }
+        .btn-danger { background: #ef4444; }
+        
+        /* Модальные окна */
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            z-index: 1000;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
         }
-        .connected { background: #10b981; }
-        .disconnected { background: #ef4444; }
+        
+        .modal-content {
+            background: #1e293b;
+            padding: 24px;
+            border-radius: 16px;
+            width: 100%;
+            max-width: 400px;
+        }
+        
+        .modal h3 {
+            margin-bottom: 20px;
+            text-align: center;
+        }
+        
+        .form-group {
+            margin-bottom: 20px;
+        }
+        
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 14px;
+            color: #94a3b8;
+        }
+        
+        .form-group input {
+            width: 100%;
+            padding: 14px;
+            border: 2px solid #334155;
+            border-radius: 10px;
+            background: #0f172a;
+            color: white;
+            font-size: 16px;
+        }
+        
+        .form-group input:focus {
+            outline: none;
+            border-color: #3b82f6;
+        }
+
+        .info-panel {
+            background: #1e293b;
+            padding: 15px;
+            border-radius: 10px;
+            margin-top: 10px;
+            font-size: 12px;
+            color: #94a3b8;
+        }
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>🖥️ Remote Desktop</h1>
-        <div class="status disconnected" id="status">Не подключено</div>
+        <!-- Статус бар -->
+        <div class="status-bar">
+            <div class="status disconnected" id="status">Не подключено</div>
+            <button class="btn btn-success" id="connectBtn">Подключиться</button>
+        </div>
         
-        <button class="btn" onclick="connectToServer()">Подключиться</button>
-        <button class="btn" onclick="testConnection()">Тест подключения</button>
-        <button class="btn" onclick="showTelegramInfo()">Инфо Telegram</button>
+        <!-- Экран -->
+        <div class="screen-container">
+            <img id="remoteScreen" src="" alt="Удаленный экран">
+            <div class="screen-overlay" id="screenOverlay"></div>
+        </div>
         
-        <div id="info" style="margin-top: 20px; font-size: 14px; color: #94a3b8;"></div>
+        <!-- Панель управления -->
+        <div class="control-panel">
+            <button class="btn" id="leftClickBtn" disabled>Левый клик</button>
+            <button class="btn" id="rightClickBtn" disabled>Правый клик</button>
+            <button class="btn" id="keyboardBtn" disabled>Клавиатура</button>
+            <button class="btn btn-danger" id="disconnectBtn" disabled>Отключиться</button>
+        </div>
+
+        <div class="info-panel">
+            <strong>Инструкция:</strong><br>
+            1. Запустите agent_final.py на компьютере<br>
+            2. Нажмите "Подключиться"<br>
+            3. Введите адрес и ключ из агента
+        </div>
+    </div>
+    
+    <!-- Модальное окно подключения -->
+    <div class="modal" id="connectModal">
+        <div class="modal-content">
+            <h3>🔐 Подключение к компьютеру</h3>
+            <div class="form-group">
+                <label for="serverAddress">Адрес сервера:</label>
+                <input type="text" id="serverAddress" placeholder="127.0.0.1:8765" value="127.0.0.1:8765">
+            </div>
+            <div class="form-group">
+                <label for="accessKey">Ключ доступа:</label>
+                <input type="text" id="accessKey" placeholder="Введите ключ из агента">
+            </div>
+            <button class="btn btn-success" id="connectConfirmBtn" style="width: 100%;">Подключиться</button>
+        </div>
     </div>
 
     <script>
-        function showTelegramInfo() {
-            const infoDiv = document.getElementById('info');
+        class RemoteDesktopApp {
+            constructor() {
+                this.websocket = null;
+                this.isConnected = false;
+                this.isAuthenticated = false;
+                this.isStreaming = false;
+                this.screenSize = { width: 1920, height: 1080 };
+                
+                this.initializeElements();
+                this.initializeEventListeners();
+                this.initializeTouchControls();
+                this.initializeTelegram();
+            }
             
-            if (window.Telegram && Telegram.WebApp) {
-                const tg = Telegram.WebApp;
-                infoDiv.innerHTML = `
-                    <strong>✅ Telegram Web App работает!</strong><br>
-                    Платформа: ${tg.platform}<br>
-                    Версия: ${tg.version}<br>
-                    User ID: ${tg.initDataUnsafe?.user?.id || 'не доступен'}
-                `;
-            } else {
-                infoDiv.innerHTML = 'Запущено вне Telegram. Откройте через бота.';
+            initializeTelegram() {
+                if (window.Telegram && Telegram.WebApp) {
+                    this.tg = Telegram.WebApp;
+                    this.tg.expand();
+                    this.tg.enableClosingConfirmation();
+                    console.log('✅ Telegram Web App инициализирован');
+                }
+            }
+            
+            initializeElements() {
+                this.statusElement = document.getElementById('status');
+                this.connectBtn = document.getElementById('connectBtn');
+                this.disconnectBtn = document.getElementById('disconnectBtn');
+                this.remoteScreen = document.getElementById('remoteScreen');
+                this.screenOverlay = document.getElementById('screenOverlay');
+                
+                this.connectModal = document.getElementById('connectModal');
+                this.serverAddressInput = document.getElementById('serverAddress');
+                this.accessKeyInput = document.getElementById('accessKey');
+                this.connectConfirmBtn = document.getElementById('connectConfirmBtn');
+                
+                this.leftClickBtn = document.getElementById('leftClickBtn');
+                this.rightClickBtn = document.getElementById('rightClickBtn');
+                this.keyboardBtn = document.getElementById('keyboardBtn');
+            }
+            
+            initializeEventListeners() {
+                this.connectBtn.addEventListener('click', () => this.showConnectModal());
+                this.connectConfirmBtn.addEventListener('click', () => this.connect());
+                this.disconnectBtn.addEventListener('click', () => this.disconnect());
+                
+                this.leftClickBtn.addEventListener('click', () => this.leftClick());
+                this.rightClickBtn.addEventListener('click', () => this.rightClick());
+                this.keyboardBtn.addEventListener('click', () => this.showKeyboard());
+                
+                this.connectModal.addEventListener('click', (e) => {
+                    if (e.target === this.connectModal) this.hideConnectModal();
+                });
+            }
+            
+            initializeTouchControls() {
+                let isDragging = false;
+                let lastX, lastY;
+                
+                this.screenOverlay.addEventListener('touchstart', (e) => {
+                    if (!this.isConnected) return;
+                    e.preventDefault();
+                    
+                    const touch = e.touches[0];
+                    const { x, y } = this.getRemoteCoordinates(touch.clientX, touch.clientY);
+                    
+                    lastX = x;
+                    lastY = y;
+                    isDragging = true;
+                    
+                    this.sendMouseAction('move', x, y);
+                });
+                
+                this.screenOverlay.addEventListener('touchmove', (e) => {
+                    if (!isDragging || !this.isConnected) return;
+                    e.preventDefault();
+                    
+                    const touch = e.touches[0];
+                    const { x, y } = this.getRemoteCoordinates(touch.clientX, touch.clientY);
+                    
+                    if (Math.abs(x - lastX) > 2 || Math.abs(y - lastY) > 2) {
+                        this.sendMouseAction('move', x, y);
+                        lastX = x;
+                        lastY = y;
+                    }
+                });
+                
+                this.screenOverlay.addEventListener('touchend', (e) => {
+                    if (!isDragging || !this.isConnected) return;
+                    e.preventDefault();
+                    isDragging = false;
+                    
+                    this.sendMouseAction('click', lastX, lastY, 'left');
+                });
+            }
+            
+            getRemoteCoordinates(clientX, clientY) {
+                const rect = this.remoteScreen.getBoundingClientRect();
+                const x = (clientX - rect.left) / rect.width * this.screenSize.width;
+                const y = (clientY - rect.top) / rect.height * this.screenSize.height;
+                
+                return {
+                    x: Math.max(0, Math.min(x, this.screenSize.width)),
+                    y: Math.max(0, Math.min(y, this.screenSize.height))
+                };
+            }
+            
+            showConnectModal() {
+                this.connectModal.style.display = 'flex';
+            }
+            
+            hideConnectModal() {
+                this.connectModal.style.display = 'none';
+            }
+            
+            async connect() {
+                const serverAddress = this.serverAddressInput.value;
+                const accessKey = this.accessKeyInput.value;
+                
+                if (!serverAddress || !accessKey) {
+                    alert('Заполните все поля');
+                    return;
+                }
+                
+                try {
+                    this.updateStatus('Подключение...', 'connecting');
+                    this.connectConfirmBtn.disabled = true;
+                    
+                    // Используем ws:// вместо wss:// для локального тестирования
+                    this.websocket = new WebSocket(`ws://${serverAddress}`);
+                    
+                    this.websocket.onopen = () => {
+                        console.log('✅ WebSocket подключен');
+                        this.updateStatus('Подключено', 'connected');
+                        this.isConnected = true;
+                        this.hideConnectModal();
+                        this.updateControls();
+                    };
+                    
+                    this.websocket.onmessage = (event) => {
+                        this.handleMessage(JSON.parse(event.data));
+                    };
+                    
+                    this.websocket.onclose = () => {
+                        console.log('📤 WebSocket отключен');
+                        this.handleDisconnect();
+                    };
+                    
+                    this.websocket.onerror = (error) => {
+                        console.error('❌ WebSocket ошибка:', error);
+                        this.updateStatus('Ошибка подключения', 'disconnected');
+                        this.connectConfirmBtn.disabled = false;
+                        alert('Не удалось подключиться к серверу. Убедитесь, что агент запущен.');
+                    };
+                    
+                } catch (error) {
+                    console.error('❌ Ошибка подключения:', error);
+                    this.updateStatus('Ошибка', 'disconnected');
+                    this.connectConfirmBtn.disabled = false;
+                }
+            }
+            
+            handleMessage(data) {
+                console.log('📨 Получено:', data.type);
+                
+                switch (data.type) {
+                    case 'hello':
+                        this.sendAuth(data.key);
+                        if (data.screen_size) {
+                            this.screenSize = data.screen_size;
+                        }
+                        break;
+                        
+                    case 'auth_success':
+                        this.isAuthenticated = true;
+                        this.updateStatus('Авторизован', 'connected');
+                        this.startStream();
+                        this.updateControls();
+                        break;
+                        
+                    case 'auth_failed':
+                        this.updateStatus('Ошибка авторизации', 'disconnected');
+                        alert('Неверный ключ доступа');
+                        break;
+                        
+                    case 'stream_started':
+                        this.isStreaming = true;
+                        this.updateStatus('Трансляция запущена', 'connected');
+                        break;
+                        
+                    case 'video_frame':
+                        this.updateScreen(data.data);
+                        break;
+                        
+                    case 'stream_stopped':
+                        this.isStreaming = false;
+                        this.updateStatus('Подключено', 'connected');
+                        break;
+                }
+            }
+            
+            sendAuth(accessKey) {
+                this.websocket.send(JSON.stringify({
+                    type: 'auth',
+                    key: accessKey
+                }));
+            }
+            
+            startStream() {
+                this.websocket.send(JSON.stringify({
+                    type: 'start_stream'
+                }));
+            }
+            
+            updateScreen(imageData) {
+                this.remoteScreen.src = `data:image/jpeg;base64,${imageData}`;
+            }
+            
+            sendMouseAction(action, x, y, button = 'left') {
+                if (!this.isConnected || !this.isAuthenticated) return;
+                
+                this.websocket.send(JSON.stringify({
+                    type: 'mouse_action',
+                    action: action,
+                    x: Math.round(x),
+                    y: Math.round(y),
+                    button: button
+                }));
+            }
+            
+            leftClick() {
+                const x = this.screenSize.width / 2;
+                const y = this.screenSize.height / 2;
+                this.sendMouseAction('click', x, y, 'left');
+            }
+            
+            rightClick() {
+                const x = this.screenSize.width / 2;
+                const y = this.screenSize.height / 2;
+                this.sendMouseAction('click', x, y, 'right');
+            }
+            
+            showKeyboard() {
+                const text = prompt('Введите текст для отправки:');
+                if (text && this.isConnected && this.isAuthenticated) {
+                    this.websocket.send(JSON.stringify({
+                        type: 'keyboard_action',
+                        action: 'type',
+                        text: text
+                    }));
+                }
+            }
+            
+            updateControls() {
+                const isActive = this.isConnected && this.isAuthenticated;
+                
+                this.leftClickBtn.disabled = !isActive;
+                this.rightClickBtn.disabled = !isActive;
+                this.keyboardBtn.disabled = !isActive;
+                this.disconnectBtn.disabled = !this.isConnected;
+                
+                this.connectBtn.disabled = this.isConnected;
+            }
+            
+            handleDisconnect() {
+                this.isConnected = false;
+                this.isAuthenticated = false;
+                this.isStreaming = false;
+                this.updateStatus('Не подключено', 'disconnected');
+                this.connectConfirmBtn.disabled = false;
+                this.updateControls();
+            }
+            
+            disconnect() {
+                if (this.websocket) {
+                    if (this.isStreaming) {
+                        this.websocket.send(JSON.stringify({ type: 'stop_stream' }));
+                    }
+                    this.websocket.close();
+                }
+                this.handleDisconnect();
+            }
+            
+            updateStatus(message, status) {
+                this.statusElement.textContent = message;
+                this.statusElement.className = `status ${status}`;
             }
         }
-
-        function testConnection() {
-            const status = document.getElementById('status');
-            status.textContent = 'Тестируем WebSocket...';
-            
-            const testWs = new WebSocket('ws://127.0.0.1:8765');
-            
-            testWs.onopen = () => {
-                status.textContent = '✅ WebSocket сервер доступен!';
-                status.className = 'status connected';
-                testWs.close();
-            };
-            
-            testWs.onerror = () => {
-                status.textContent = '❌ WebSocket сервер недоступен';
-                status.className = 'status disconnected';
-            };
-        }
-
-        function connectToServer() {
-            const status = document.getElementById('status');
-            status.textContent = 'Подключаемся...';
-            
-            setTimeout(() => {
-                status.textContent = 'Функция подключения готова к реализации';
-            }, 1000);
-        }
-
-        // Автозапуск
+        
+        // Инициализация приложения
         document.addEventListener('DOMContentLoaded', () => {
-            if (window.Telegram && Telegram.WebApp) {
-                Telegram.WebApp.ready();
-                Telegram.WebApp.expand();
-                showTelegramInfo();
-            }
+            window.app = new RemoteDesktopApp();
         });
     </script>
 </body>
